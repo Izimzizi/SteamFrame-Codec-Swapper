@@ -1,0 +1,24 @@
+name: PR notes
+
+# Fails a pull request into main whose description lacks usable release notes (rules: CONTRIBUTING.md).
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the release notes section
+        shell: pwsh
+        env:
+          # Passed through the environment so the description is never interpreted as script.
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          Set-Content -LiteralPath "$env:RUNNER_TEMP/body.md" -Value $env:PR_BODY
+          ./Tools/ReleaseNotes.ps1 -Check -BodyFile "$env:RUNNER_TEMP/body.md"

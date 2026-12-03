@@ -2,7 +2,7 @@ name: Release
 
 # After the Tests workflow succeeds on a push to main (a merged pull request), builds the package and publishes it as a GitHub release.
 # The tag is v<major>.<minor>.<run number>: major and minor come from <Version> in CodecSwapper/CodecSwapper.csproj (1.0.0 gives v1.0.57), the last number counts the releases.
-# Raise major or minor in the csproj by hand for a bigger step. The notes list the merged pull requests and commits since the previous release.
+# Raise major or minor in the csproj by hand for a bigger step. The notes are the "Release notes" sections of the pull requests merged since the previous release (CONTRIBUTING.md).
 on:
   workflow_run:
     workflows: [Tests]
@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: read
 
 jobs:
   release:
@@ -46,5 +47,8 @@ jobs:
         run: |
           $tag = "${{ steps.version.outputs.tag }}"
           $sha = git rev-parse HEAD
-          Set-Content -Path "$env:RUNNER_TEMP/intro.md" -Value "Extract the whole zip and run CodecSwapper.exe (unsigned; SmartScreen - More info - Run anyway). CodecLab and Native must stay beside the exe.`n"
-          gh release create $tag "$PWD/../out/CodecSwapper.zip" --repo "${{ github.repository }}" --target $sha --title $tag --generate-notes --notes-file "$env:RUNNER_TEMP/intro.md"
+          $intro = "Extract the whole zip and run CodecSwapper.exe (unsigned; SmartScreen - More info - Run anyway). CodecLab and Native must stay beside the exe."
+          $previous = gh release list --repo "${{ github.repository }}" --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName'
+          $changes = if ($previous) { ./Tools/ReleaseNotes.ps1 -Assemble -Repo "${{ github.repository }}" -From $previous -To $sha } else { 'First release.' }
+          Set-Content -Path "$env:RUNNER_TEMP/notes.md" -Value (@($intro, '') + $changes)
+          gh release create $tag "$PWD/../out/CodecSwapper.zip" --repo "${{ github.repository }}" --target $sha --title $tag --notes-file "$env:RUNNER_TEMP/notes.md"

@@ -66,3 +66,7 @@ This project was **forked** from **[SteamFrame-Advanced-Options](https://github.
 After forking it was **heavily modified**: the tray app, the H.264 hook and Frame client patcher, the supervisor, the SteamVR driver, live H.264 ↔ HEVC switching with a kept session, the shared Frame debugger channel, dongle / Wi-Fi / multilink support, the encoder-option plumbing (including the HEVC overrides), the stream monitor changes and the in-VR HUD were built on top of it. Bugs in this fork are not the original author's.
 
 Third-party components keep their own licenses: MinHook/HDE and the NVIDIA Video Codec SDK header under `Native/vendor`, and OpenVR's headers/API. The MIT license in [LICENSE](LICENSE) carries the original copyright notice.
+
+## Contributing
+
+Changes go through pull requests with user-facing release notes: see [CONTRIBUTING.md](CONTRIBUTING.md).
