@@ -33,6 +33,10 @@ public sealed class PatchManifest
     [JsonPropertyName("changes")]
     public IReadOnlyList<PatchSegment> Changes { get; init; } = [];
 
+    /// <summary>True for the fallback patch that raises only the two bitrate ceilings; it records HEVC level 0 (unchanged).</summary>
+    [JsonIgnore]
+    public bool CapsOnly => HevcLevel == 0;
+
     public static PatchManifest LoadSupported()
     {
         using var resource = typeof(PatchManifest).Assembly.GetManifestResourceStream(ResourceName);
@@ -64,8 +68,8 @@ public sealed class PatchManifest
     public void Validate(bool requirePinned = true)
     {
         if (SchemaVersion != 1 || FileLength < 4096 || FileLength > 128 * 1024 * 1024 || CapMbps != SupportedCapMbps ||
-            HevcLevel != SupportedHevcLevel || !ValidHash(OriginalSha256) || !ValidHash(PatchedSha256) ||
-            OriginalSha256 == PatchedSha256 || Changes is null || Changes.Count != 6 ||
+            (HevcLevel != SupportedHevcLevel && !CapsOnly) || !ValidHash(OriginalSha256) || !ValidHash(PatchedSha256) ||
+            OriginalSha256 == PatchedSha256 || Changes is null || Changes.Count != (CapsOnly ? 2 : 6) ||
             (requirePinned && (FileLength != SupportedFileLength || OriginalSha256 != SupportedOriginalSha256 || PatchedSha256 != SupportedPatchedSha256)))
             throw new InvalidDataException("The manifest does not describe the supported SteamVR patch.");
 

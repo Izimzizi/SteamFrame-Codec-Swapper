@@ -416,7 +416,7 @@ public sealed partial class SetupCheck
         try
         {
             var status = await _patch.InspectAsync();
-            return Ok(PatchStep, "Bitrate limit patch (optional)", status.IsPatched ? "Installed: bitrates up to 500 Mbps are available."
+            return Ok(PatchStep, "Bitrate limit patch (optional)", status.IsPatched ? "Installed: bitrates up to 500 Mbps are available." + (status.CapsOnly ? " Only the limits are patched for this SteamVR version; stock HEVC may not hold high bitrates." : "")
                 : status.IsSupported ? "Not installed: SteamVR limits the bitrate to 232 Mbps. Install it from the tray menu (SteamVR must be closed)."
                 : "SteamVR's driver is not recognised, so the bitrate patch is unavailable.");
         }

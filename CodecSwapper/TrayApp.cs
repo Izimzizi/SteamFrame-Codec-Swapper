@@ -325,6 +325,7 @@ public sealed partial class TrayApp : ApplicationContext
             return Task.FromResult(false);
         }
         var answer = MessageBox.Show($"Bitrates above {TrayController.PatchFreeMaxMbps} Mbps need a small patch to SteamVR's Steam Link driver (driver_vrlink.dll). A verified backup of the original is kept and the patch can be removed from this menu.\n\n" +
+            (status.CapsOnly ? "This SteamVR version is only partly recognised: only the bitrate limits will be raised. H.264 is the safer choice; stock HEVC may not hold high bitrates.\n\n" : "") +
             "Install the patch now?",
             "Bitrate limit patch", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1, 0);
         return Task.FromResult(answer == DialogResult.Yes);
@@ -402,7 +403,7 @@ public sealed partial class TrayApp : ApplicationContext
         try
         {
             var state = await _patch.InspectAsync();
-            _patchState.Text = state.IsPatched ? "Installed: up to 500 Mbps" : state.IsSupported ? "Not installed (232 Mbps maximum)" : "Driver not recognised";
+            _patchState.Text = (state.IsPatched ? "Installed: up to 500 Mbps" : state.IsSupported ? "Not installed (232 Mbps maximum)" : "Driver not recognised") + (state.IsSupported && state.CapsOnly ? " (limits only)" : "");
             _installPatch.Enabled = state.CanApply;
             _removePatch.Enabled = state.CanRestore;
             _installPatch.ToolTipText = _removePatch.ToolTipText = state.VrServerRunning ? "Close SteamVR first." : "";
@@ -417,7 +418,7 @@ public sealed partial class TrayApp : ApplicationContext
             var state = await _patch.InspectAsync();
             if (state.VrServerRunning) throw new InvalidOperationException("Close SteamVR first.");
             var done = install ? await _patch.ApplyAsync() : await _patch.RestoreAsync();
-            if (done.IsPatched != install) Balloon("Bitrate limit patch", done.Message, ToolTipIcon.Warning);
+            if (done.IsPatched != install || (install && done.CapsOnly)) Balloon("Bitrate limit patch", done.Message, ToolTipIcon.Warning);
         }
         catch (UnauthorizedAccessException)
         {

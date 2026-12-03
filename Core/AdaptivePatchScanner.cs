@@ -35,7 +35,7 @@ public static class AdaptivePatchScanner
     // Member offsets of the SteamVR 2.19.2 layout, the reference the learned offsets are compared with.
     private const int RefCapStore = 0x140, RefPresetObject = 0x270, RefLevelFlag = 0x9D4, RefLevelStore = 0x9D0, RefLevelLimit = 0x1B0;
 
-    /// <summary>Raised when a driver was accepted through the learned layout instead of an exact signature; the text names the offsets that were learned.</summary>
+    /// <summary>Raised when a driver was accepted without an exact signature (learned offsets, or caps only); the text says which.</summary>
     public static event Action<string>? LayoutLearned;
 
     private const string PresetVersionsEmbedded = "C7 45 F0 0B 00 04 F1 C7 45 F8 0B 00 07 F1";
@@ -43,6 +43,82 @@ public static class AdaptivePatchScanner
     private const string Api = "C7 85 ?? ?? ?? ?? 0B 00 02 71 41 B8 F4 09 00 00";
     private const string ApiStack = "C7 44 24 48 0B 00 02 71 41 B8 F4 09 00 00";
     private const string PresetVersions = "C7 85 10 03 00 00 0B 00 04 F1 C7 85 18 03 00 00 0B 00 07 F1";
+
+    /// <summary>The full patch when the driver is recognised; otherwise, when at least the bitrate cap code is, a patch that raises only the two caps
+    /// (<see cref="PatchManifest.CapsOnly"/>). Throws the full scan's refusal when neither applies.</summary>
+    public static PatchManifest DiscoverOrCapsOnly(byte[] source)
+    {
+        try { return Discover(source); }
+        catch (InvalidDataException full)
+        {
+            PatchManifest caps;
+            try { caps = DiscoverCapsOnly(source); }
+            catch (InvalidDataException) { throw full; }
+            Note($"Bitrate patch: this driver's HEVC level code is not recognised, so only the bitrate caps can be patched. {full.Message}");
+            return caps;
+        }
+    }
+
+    /// <summary>Raises only the two bitrate ceilings. The code that loads them must be recognised and the constants must have their exact values; the
+    /// HEVC level is left as the driver has it.</summary>
+    internal static PatchManifest DiscoverCapsOnly(byte[] source)
+    {
+        var pe = new Image(source);
+        var cap = pe.Unique("Bitrate cap selector", CapsShape, StableCaps);
+        if (cap.Variant == 0)
+        {
+            var store = source[cap.Offset + 13] | source[cap.Offset + 14] << 8;
+            Require(store - RefCapStore is >= 0 and <= 0x100 && store % 4 == 0, "The bitrate cap member offset is not plausible.");
+        }
+        pe.FunctionContaining(cap.Offset, cap.Length);
+        var (general, wireless) = CapConstants(source, pe, cap.Offset);
+        var changes = new List<PatchSegment>
+        {
+            Segment(source, wireless, Convert.FromHexString("0000fa43"), "Wireless-adapter-present bitrate cap"),
+            Segment(source, general, Convert.FromHexString("0000fa43"), "General bitrate cap")
+        };
+        return Manifest(source, changes, 0);
+    }
+
+    // These loads are the general and wireless-adapter-present ceiling selectors; returns the file offsets of the two constants.
+    private static (int General, int Wireless) CapConstants(byte[] source, Image pe, int cap)
+    {
+        var generalRva = pe.Relative(cap + 5, cap + 9);
+        var wirelessRva = pe.Relative(cap + 42, cap + 46);
+        var general = pe.ReadOnlyData(generalRva, 4);
+        var wireless = pe.ReadOnlyData(wirelessRva, 4);
+        Require(generalRva == wirelessRva + 4 && source.AsSpan(general, 4).SequenceEqual(Convert.FromHexString("0000af43")) &&
+            source.AsSpan(wireless, 4).SequenceEqual(Convert.FromHexString("00006843")), "Bitrate cap constants or their references changed.");
+        return (general, wireless);
+    }
+
+    private static PatchSegment Segment(byte[] source, int offset, byte[] after, string reason) => new()
+    {
+        FileOffset = offset, OriginalHex = Convert.ToHexString(source.AsSpan(offset, after.Length)).ToLowerInvariant(),
+        PatchedHex = Convert.ToHexString(after).ToLowerInvariant(), Reason = reason
+    };
+
+    private static PatchManifest Manifest(byte[] source, List<PatchSegment> changes, int hevcLevel)
+    {
+        var patched = (byte[])source.Clone();
+        foreach (var change in changes) change.PatchedBytes.CopyTo(patched, change.FileOffset);
+        var result = new PatchManifest
+        {
+            SchemaVersion = 1, FileLength = source.Length, CapMbps = PatchManifest.SupportedCapMbps, HevcLevel = hevcLevel,
+            OriginalSha256 = Hash(source), PatchedSha256 = Hash(patched), Changes = changes
+        };
+        result.Validate(requirePinned: false);
+        return result;
+    }
+
+    // The driver is inspected often; each distinct note is reported once.
+    private static string? _lastNote;
+    private static void Note(string text)
+    {
+        if (text == _lastNote) return;
+        _lastNote = text;
+        LayoutLearned?.Invoke(text);
+    }
 
     public static PatchManifest Discover(byte[] source)
     {
@@ -77,13 +153,7 @@ public static class AdaptivePatchScanner
         var versions = !stable && (learn || preset.Variant >= 1) ? new[] { PresetVersionsEmbedded, PresetVersionsEmbedded2 } : new[] { PresetVersions };
         Require(versions.Sum(v => CountMatches(source, pe.Offset(presetFunction.Begin), checked((int)(presetFunction.End - presetFunction.Begin)), Pattern(v))) == 1,
             "The NVENC preset structure version/layout changed.");
-        // These loads are the general and wireless-adapter-present ceiling selectors.
-        var generalRva = pe.Relative(cap.Offset + 5, cap.Offset + 9);
-        var wirelessRva = pe.Relative(cap.Offset + 42, cap.Offset + 46);
-        var general = pe.ReadOnlyData(generalRva, 4);
-        var wireless = pe.ReadOnlyData(wirelessRva, 4);
-        Require(generalRva == wirelessRva + 4 && source.AsSpan(general, 4).SequenceEqual(Convert.FromHexString("0000af43")) &&
-            source.AsSpan(wireless, 4).SequenceEqual(Convert.FromHexString("00006843")), "Bitrate cap constants or their references changed.");
+        var (general, wireless) = CapConstants(source, pe, cap.Offset);
         // The precise E00-byte copy follows NVENC's HEVC preset query. Resolve its
         // call target through an actual PE import; a similarly named/static function
         // is not enough to establish the tail-call contract.
@@ -112,21 +182,9 @@ public static class AdaptivePatchScanner
         var virtualSize = new byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(virtualSize, checked(caveRva + 15 - pe.Text.Rva));
         Add(pe.Text.Header + 8, virtualSize, "Include the leaf tail call in executable virtual size");
-        var patched = (byte[])source.Clone();
-        foreach (var change in changes) change.PatchedBytes.CopyTo(patched, change.FileOffset);
-        var result = new PatchManifest
-        {
-            SchemaVersion = 1, FileLength = source.Length, CapMbps = 500, HevcLevel = 186,
-            OriginalSha256 = Hash(source), PatchedSha256 = Hash(patched), Changes = changes
-        };
-        result.Validate(requirePinned: false);
-        return result;
+        return Manifest(source, changes, PatchManifest.SupportedHevcLevel);
 
-        void Add(int offset, byte[] after, string reason) => changes.Add(new PatchSegment
-        {
-            FileOffset = offset, OriginalHex = Convert.ToHexString(source.AsSpan(offset, after.Length)).ToLowerInvariant(),
-            PatchedHex = Convert.ToHexString(after).ToLowerInvariant(), Reason = reason
-        });
+        void Add(int offset, byte[] after, string reason) => changes.Add(Segment(source, offset, after, reason));
     }
 
     // The learned offsets must describe a plausible layout. The bitrate cap member sits early in the encoder object and moves on its own; the members
@@ -145,7 +203,7 @@ public static class AdaptivePatchScanner
             "The encoder object's member offsets do not describe one consistent layout.");
         Require(flag == store + 4, "The HEVC level stores are not adjacent.");
         Require(slot is >= 0x9000 and <= 0xA000 && slot % 8 == 0, "The NVENC function table slot is not plausible.");
-        LayoutLearned?.Invoke($"Bitrate patch: no exact signature matched; learned the encoder layout (from 2.19.2 the cap moved +0x{capDelta:X}, later members +0x{delta:X}: cap store 0x{capStore:X}, preset object 0x{presetObject:X}, level store 0x{store:X}, vtable slot 0x{slot:X}).");
+        Note($"Bitrate patch: no exact signature matched; learned the encoder layout (from 2.19.2 the cap moved +0x{capDelta:X}, later members +0x{delta:X}: cap store 0x{capStore:X}, preset object 0x{presetObject:X}, level store 0x{store:X}, vtable slot 0x{slot:X}).");
     }
 
     // The direct call that follows "mov r8d, 0xE00" in the preset signature: its offset from the start of the match.

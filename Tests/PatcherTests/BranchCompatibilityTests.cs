@@ -167,6 +167,49 @@ public sealed class BranchCompatibilityTests
     private static BitratePatcher NewPatcher(bool running = false) => new(PatchManifest.LoadSupported(), () => running);
     private static string Hash(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
+    [Fact]
+    public async Task The_caps_only_fallback_installs_restores_and_survives_a_later_full_signature()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var variable = Environment.GetEnvironmentVariable("SLVR_PATCHER_CURRENT_FIXTURE");
+        if (string.IsNullOrWhiteSpace(variable) || !File.Exists(variable)) Assert.Skip("Set SLVR_PATCHER_CURRENT_FIXTURE to test the caps-only fallback.");
+        var original = await File.ReadAllBytesAsync(variable, token);
+        var full = AdaptivePatchScanner.Discover(original);
+        var caps = AdaptivePatchScanner.DiscoverCapsOnly(original);
+        Assert.True(caps.CapsOnly);
+        Assert.Equal(full.Changes.Take(2).Select(c => (c.FileOffset, c.PatchedHex)), caps.Changes.Select(c => (c.FileOffset, c.PatchedHex)));
+        using var fixture = new DriverTestDirectory();
+        var path = Path.Combine(fixture.Root, "driver_vrlink.dll");
+
+        // A driver whose preset code is unfamiliar: caps only, applied and restored.
+        var unfamiliar = (byte[])original.Clone();
+        var preset = full.Changes[4].FileOffset;
+        unfamiliar[preset - 10] ^= 0xFF; // the "mov r8d, 0xE00" before the preset copy call
+        await File.WriteAllBytesAsync(path, unfamiliar, token);
+        var status = await NewPatcher().InspectAsync(path, token);
+        Assert.True(status.CapsOnly && status.CanApply, status.VerificationError);
+        status = await NewPatcher().ApplyAsync(path, token);
+        Assert.True(status.CapsOnly && status.CanRestore, status.VerificationError);
+        await NewPatcher().RestoreAsync(path, token);
+        Assert.Equal(unfamiliar, await File.ReadAllBytesAsync(path, token));
+
+        // Installed as caps-only by an older app, then the app learns the full patch: still recognised, restorable, and upgradable.
+        var patched = (byte[])original.Clone();
+        foreach (var change in caps.Changes) change.PatchedBytes.CopyTo(patched, change.FileOffset);
+        var backup = BitratePatcher.GetBackupPath(path, caps.OriginalSha256);
+        await File.WriteAllBytesAsync(backup, original, token);
+        await File.WriteAllTextAsync(backup + ".patch.json", System.Text.Json.JsonSerializer.Serialize(caps), token);
+        await File.WriteAllBytesAsync(path, patched, token);
+        status = await NewPatcher().InspectAsync(path, token);
+        Assert.True(status.CapsOnly && status.CanRestore, status.VerificationError);
+        status = await NewPatcher().RestoreAsync(path, token);
+        Assert.True(!status.CapsOnly && status.CanApply, status.VerificationError);
+        status = await NewPatcher().ApplyAsync(path, token);
+        Assert.Equal(full.PatchedSha256, status.Sha256);
+        await NewPatcher().RestoreAsync(path, token);
+        Assert.Equal(original, await File.ReadAllBytesAsync(path, token));
+    }
+
     // Needs SLVR_PATCHER_EMBEDDED_FIXTURE (2.19.x layout) and/or SLVR_PATCHER_CURRENT_FIXTURE (any later recompiled-beta layout); each is optional.
     [Theory]
     [InlineData("SLVR_PATCHER_EMBEDDED_FIXTURE")]
