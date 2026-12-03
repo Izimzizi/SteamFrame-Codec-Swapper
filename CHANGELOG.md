@@ -4,6 +4,8 @@
 
 First release of the fork: a tray app that streams H.264 up to 500 Mbps to the Steam Frame, switches live between H.264 and the stock HEVC stream, sets rate control, NVENC preset, VBV buffer and multipass for both codecs, shows the stream in a monitor window (including encode time) and on an in-VR HUD with a settings page. The Frame's client patch is found automatically, so Frame updates that keep the client layout need no new release. The entries below this one are the upstream project's history.
 
+- Bitrate limit patch: when a SteamVR update is only partly recognised, the two bitrate limits can still be raised. The app says so (stock HEVC may not hold high bitrates, because its level is unchanged); a later app version with full support replaces it after a restore.
+- Bitrate limit patch: the SteamVR beta of December 2026 is recognised, and the learned-offset fallback now allows the bitrate cap member to move separately from the members behind it.
 - Bitrate limit patch: a SteamVR driver update that only moves the encoder object's member offsets is now recognised without a new release. The offsets are learned from the driver, must agree with each other and with every fixed anchor, and are written to tray.log; anything else is still refused.
 - Bitrate limit patch: the SteamVR beta of November 2026 (encoder object layout moved) is recognised again.
 - Bitrate limit patch: SteamVR 2.19.2 (recompiled encoder code) is recognised again.
