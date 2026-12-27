@@ -6,15 +6,15 @@ This forked repository uses AI generated code. I don't like using AI for coding 
 <img width="80%" height="80%" alt="20261104192742_1" src="https://github.com/user-attachments/assets/e05d2c64-16c6-4170-ac62-db10f414b47b" />
 
 
-**Live H.264/HEVC switching, up to 500 Mbps, NVENC tuning, stream monitor and in-VR HUD.**
+**Live H.264/HEVC switching up to 500 Mbps, NVENC tuning, stream monitor and in-VR HUD — with a separate experimental AV1/Main10 encoder lab.**
 
-Out of the box, SteamVR sends at most 232 Mbps and only uses one compression method (HEVC). This small Windows app removes those limits:
+The normal tray-app path remains the conservative H.264 / stock HEVC switch. It provides:
 
-- **Up to 500 Mbps** instead of the 232 Mbps SteamVR streams at most.
-- **Switch to H.264**, and back to the normal one (HEVC) at any time. SteamVR keeps running; only the Frame's stream restarts for a few seconds.
-- **See what your stream is doing** on a small window on desktop or on a VR HUD attached to your controller.
+- **Up to 500 Mbps** with the verified SteamVR bitrate patch (the unpatched driver's observed cap is 232 Mbps).
+- **Live H.264 switching** and a return to stock HEVC without restarting SteamVR itself; the Frame stream reconnects.
+- **Stream telemetry and an in-VR HUD** to inspect encoder and stream behaviour.
 
-It sits in your Windows system tray. Exiting it puts the stock HEVC stream back.
+It sits in your Windows system tray. Exiting it restores the stock HEVC path.
 
 > **Heads up:** this is an unofficial hobby tool, not made or supported by Valve. A SteamVR or Steam Link update can break it. That's why switching back to normal is always one click away.
 
@@ -28,7 +28,7 @@ It sits in your Windows system tray. Exiting it puts the stock HEVC stream back.
 ## Install
 
 1. **On the Frame:** turn on Developer Mode and set a user password (Developer → Set User Password).
-2. **Download** `CodecSwapper.zip` from the [Releases page](https://github.com/Izimzizi/SteamFrame-Codec-Swapper/releases) and unzip the **whole** zip somewhere. `CodecSwapper.exe` needs the `CodecLab` and `Native` folders beside it.
+2. **Download** `CodecSwapper.zip` from the [releases page](https://github.com/C0deMasterYT/SteamFrame-Codec-Swapper-Plus/releases) and unzip the **whole** zip somewhere. `CodecSwapper.exe` needs the `CodecLab` and `Native` folders beside it.
 3. **Run `CodecSwapper.exe`.** The app is not signed, so Windows may warn: click *More info → Run anyway*.
 4. **Follow the setup window.** The app shows the Frame's fingerprint to trust once, creates its own SSH key and asks for the Frame password once. The password goes to Windows Credential Manager only after the Frame accepts it; it is never written to a file.
 5. **Right-click the tray icon → SteamVR driver → Install.** Required for H.264 and Encoder settings. (If you pick H.264 first, the app offers to install it. SteamVR is never restarted by the app.)
@@ -38,13 +38,23 @@ To go back to normal, choose **Default (HEVC)** or exit the app.
 
 ## Going above 232 Mbps
 
-SteamVR's own driver never streams more than 232 Mbps, and its slider stops at 350. This app's slider goes up to 500, but anything above 232 only takes effect with the bitrate patch.
+SteamVR's own driver streams at most 232 Mbps by default, and its slider stops at 350. This app's slider goes up to 500, but anything above 232 only takes effect with the verified bitrate patch.
 
 1. Close SteamVR.
-2. Tray menu → **Bitrate limit patch → Install**.  If access is denied for patching a driver in a protected folder, choose *Restart as administrator* once.
+2. Tray menu → **Bitrate limit patch → Install**. If access is denied for patching a driver in a protected folder, choose *Restart as administrator* once.
 3. Set the bitrate you want. The app asks for the patch when you go above 350.
 
-The patch keeps one backup of the original file. A SteamVR update overwrites the patch, so install it again after each update.
+The patch keeps a verified backup of the original file. A SteamVR update overwrites the patch, so inspect and reinstall it after each update. The patch is hash-pinned to supported driver builds; it does not patch arbitrary versions.
+
+## Experimental AV1 and 10-bit (Main10)
+
+A separate native AV1 lab now lives in [`Native/AV1Lab`](Native/AV1Lab/README.md). It uses the NVIDIA Video Codec SDK 12.1 in an isolated backend, so the older SDK 11.1 H.264/HEVC hook remains untouched.
+
+The direct NVENC backend supports **AV1 Main 8-bit and 10-bit encoding**, including P010 10-bit input surfaces. It includes a GPU capability query and local encode tests for both 8-bit and 10-bit paths. See the [AV1 lab guide](docs/av1-lab.md) for build and test commands.
+
+**Important limitation:** the experimental SteamVR bridge is still an 8-bit paired-trial path. AV1 is not yet a normal tray-menu codec choice, and live AV1 Main10 decode/capture/display on the Frame has not been verified. A successful NVENC encode on the PC does not prove the headset decoder, Frame client, Wi-Fi link or compositor can handle that stream.
+
+The existing verified SteamVR bitrate patch remains capped at **500 Mbps**. This branch does not raise it to 1 Gbps: the patch offsets are pinned to exact driver builds, and a 1 Gbps ceiling would need a separate driver patch plus AV1 level/tier, decoder, packet-throughput and sustained presentation validation. A higher slider value by itself would not increase actual delivered bitrate.
 
 ## Troubleshooting
 
@@ -52,23 +62,25 @@ The patch keeps one backup of the original file. A SteamVR update overwrites the
 |---|---|
 | Windows warns about the app | It is unsigned. *More info → Run anyway*. |
 | The app can't reach the Frame | Check the address (`frame` on Wi-Fi, `10.35.78.1` with the dongle), that Developer Mode is on and the password is set. Your codec choice is applied when the Frame comes back. |
-| H.264 is refused | The Frame's client changed in a way the app doesn't recognise. Default (HEVC) keeps working; look for a new version on the Releases page. |
+| H.264 is refused | The Frame's client changed in a way the app does not recognise. Default (HEVC) keeps working; look for a new version on the Releases page. |
 | After a SteamVR update H.264 or the high bitrate stops working | Install the SteamVR driver and the bitrate patch again, or choose Default (HEVC). |
-| The streaming width doesn't affect H.264 | Expected: H.264 is limited to 1024 px width. HEVC can be set up to 2048 px. |
+| The streaming width does not affect H.264 | Expected: H.264 is limited to 1024 px width. HEVC can be set up to 2048 px. |
+| AV1 capability query reports 10-bit unsupported | The installed NVIDIA driver/GPU does not advertise the required NVENC AV1 capability; the Main10 test will fail closed. |
+| PC-side AV1 encodes but Frame playback fails | The PC backend test does not validate the Frame's AV1 decoder or client. Keep the stock HEVC path and do not install unverified headset binaries. |
 
 Logs are in `%LOCALAPPDATA%\CodecSwapper` (tray menu → **Open logs folder**). Attach `tray.log` when you report an issue.
 
 ## Learn more
 
-How it works, every setting, the benchmark, the VR panel and the build instructions are in the [technical guide](docs/technical-guide.md) and the [docs folder](docs/).
+How it works, every setting, the benchmark, the VR panel and the build instructions are in the [technical guide](docs/technical-guide.md) and the [docs folder](docs/). The [AV1 lab guide](docs/av1-lab.md) documents the separate AV1/Main10 backend and its current boundaries.
 
 ## Credits
 
 This project was **forked** from **[SteamFrame-Advanced-Options](https://github.com/elliotttate/SteamFrame-Advanced-Options)** by **[elliotttate](https://github.com/elliotttate)**, released under the MIT license. The original project provided the foundation this work started from: the SteamVR/Steam Link settings access, the bitrate patcher, the NVENC encoder probe, the streaming-health readers and the research notes under `docs/`.
 
-After forking it was **heavily modified**: the tray app, the H.264 hook and Frame client patcher, the supervisor, the SteamVR driver, live H.264 ↔ HEVC switching with a kept session, the shared Frame debugger channel, dongle / Wi-Fi / multilink support, the encoder-option plumbing (including the HEVC overrides), the stream monitor changes and the in-VR HUD were built on top of it. Bugs in this fork are not the original author's.
+After forking it was **heavily modified**: the tray app, the H.264 hook and Frame client patcher, the supervisor, the SteamVR driver, live H.264 ↔ HEVC switching with a kept session, the shared Frame debugger channel, dongle / Wi-Fi / multilink support, the encoder-option plumbing (including the HEVC overrides), the stream monitor changes and the in-VR HUD were built on top of it. The experimental AV1 lab is isolated from the original production hook. Bugs in this fork are not the original author's.
 
-Third-party components keep their own licenses: MinHook/HDE and the NVIDIA Video Codec SDK header under `Native/vendor`, and OpenVR's headers/API. The MIT license in [LICENSE](LICENSE) carries the original copyright notice.
+Third-party components keep their own licenses: MinHook/HDE and the NVIDIA Video Codec SDK headers under `Native/vendor`, and OpenVR's headers/API. The MIT license in [LICENSE](LICENSE) carries the original copyright notice.
 
 ## Contributing
 

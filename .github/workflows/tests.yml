@@ -43,3 +43,13 @@ jobs:
           cmake -S Native -B Native/build-ci
           cmake --build Native/build-ci --config Release
           ctest --test-dir Native/build-ci -C Release --output-on-failure
+      - name: Build isolated AV1 lab and run CPU-only ABI guards
+        shell: pwsh
+        run: |
+          ./Native/AV1Lab/build.ps1
+          foreach ($test in 'legacy_picture_test', 'abi11', 'abi12') {
+            & "artifacts/AV1Lab/backend/$test.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          # GPU-dependent AV1 encode/decode and P010 surface tests are built here,
+          # but require a compatible NVIDIA GPU and are intentionally not run on CI.
