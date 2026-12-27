@@ -1,4 +1,7 @@
-# SteamFrame Codec Swapper
+## DISCLAIMER:
+This forked repository uses AI generated code. I don't like using AI for coding purposes. Unfortunately, the original repository uses AI generated code as well, and it's like trying to read a story in hieroglyphics written by a 3 year old. One wrong move and all of a sudden everything breaks, because AI ain't exactly known for having the best structure when it comes to programming. So yes, I used Codex. I'm new to "vibe-coding", as I just do traditional programming, so don't expect anything fantastic. I'll try and keep things up-to-date, and hopefully I won't need to use Codex for future updates, but we'll see.
+
+# SteamFrame Codec Swapper (Plus!!)
 
 <img width="80%" height="80%" alt="20261104192742_1" src="https://github.com/user-attachments/assets/e05d2c64-16c6-4170-ac62-db10f414b47b" />
 
