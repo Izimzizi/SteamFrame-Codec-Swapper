@@ -10,6 +10,7 @@ public sealed partial class TrayApp : ApplicationContext
     private readonly FramePreferences _preferences = LoadPreferences();
     private readonly SteamPaths _paths = SteamPaths.Current;
     private readonly CodecController _codec;
+    private readonly Av1TrialController _av1Trial = new(AppData.Root);
     private readonly TrayController _controller;
     private readonly IDriverPatch _patch;
     private readonly LiveBitrate _liveBitrate;
@@ -33,6 +34,10 @@ public sealed partial class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem _status = new() { Enabled = false, AutoSize = false, Size = new Size(MenuBitrateSlider.MenuWidth, 24), TextAlign = ContentAlignment.MiddleLeft };
     private readonly ToolStripMenuItem _useH264 = new("H.264");
     private readonly ToolStripMenuItem _useDefault = new("Default (HEVC)");
+    private readonly ToolStripMenuItem _av1TrialMenu = new("Experimental AV1 (8-bit)");
+    private readonly ToolStripMenuItem _av1Status = new() { Enabled = false, AutoSize = false, Size = new Size(MenuBitrateSlider.MenuWidth, 42), TextAlign = ContentAlignment.MiddleLeft };
+    private readonly ToolStripMenuItem _startAv1Trial = new("Start AV1 at 100 Mbps / 120 Hz");
+    private readonly ToolStripMenuItem _stopAv1Trial = new("Restore HEVC now");
     private readonly MenuBitrateSlider _menuSlider;
     private readonly MenuWidthSlider _widthSlider;
     private readonly ToolStripMenuItem _rateMenu = new("Encoder settings");
@@ -76,7 +81,7 @@ public sealed partial class TrayApp : ApplicationContext
         _controller = new TrayController(new CodecServiceAdapter(_codec), new CredentialVault(new FrameCredentialStore()), _patch, _preferences, () => _preferences.SaveAsync(AppData.SettingsPath), _liveBitrate, () => _driver.Inspect() == SteamVrDriverState.Installed);
         _controller.Log = TrayLog;
         _setup = new SetupCheck(new ProcessRunner(), _preferences, () => _preferences.SaveAsync(AppData.SettingsPath), new CredentialVault(new FrameCredentialStore()), SetupEnvironment.ForThisPc(_paths, Path.Combine(AppContext.BaseDirectory, "CodecLab")), _patch);
-        _statsService = new StatsService(new StatsSampler(() => _probe.GetSnapshotAsync(), () => _probe.StartAsync(), health: (_healthReader = new HealthReader(_paths, AppData.DiagnosticsDirectory)).ReadAsync, monitorAllowed: () => !_controller.Current.IsArmed, timing: now => EncodeTiming.Read(AppData.EncodeTimingPath, now)), () => _controller.Current);
+        _statsService = new StatsService(new StatsSampler(() => _probe.GetSnapshotAsync(), () => _probe.StartAsync(), health: (_healthReader = new HealthReader(_paths, AppData.DiagnosticsDirectory)).ReadAsync, monitorAllowed: () => !_controller.Current.IsArmed && !_av1Trial.ReadStatus().Live, timing: now => EncodeTiming.Read(AppData.EncodeTimingPath, now)), () => _controller.Current);
         _stats = new StatsForm(_statsService);
         _menuSlider = new MenuBitrateSlider(_bitrateLabel, mbps => RunLatestAsync(() => ChangeTargetAsync(mbps)));
         _widthSlider = new MenuWidthSlider(_widthLabel, width => RunLatestAsync(() => ChangeWidthAsync(width)));
@@ -87,7 +92,7 @@ public sealed partial class TrayApp : ApplicationContext
         _icon.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) ToggleStats(); };
         _dashboardWatch = new DashboardWatch(Path.Combine(AppData.Root, "dashboard-watch.log"), _paths.SteamVrRoot, _paths.SteamRoot, () => _controller.Current.State.ToString(), expression => new FrameStreamControl(_preferences).EvaluateAsync(expression));
         _controller.Changed += NoteSwitchForDashboardHeal;
-        _poll.Tick += async (_, _) => { TickDashboardWatch(); try { await _controller.RefreshAsync(); } catch (Exception) { /* the next poll retries */ } };
+        _poll.Tick += async (_, _) => { TickDashboardWatch(); try { await _controller.RefreshAsync(); } catch (Exception) { /* the next poll retries */ } RefreshAv1Menu(); };
         _poll.Start();
         StartHud();
         if (driverBehind)
@@ -105,6 +110,8 @@ public sealed partial class TrayApp : ApplicationContext
 
     private async Task StartAsync(bool autostart)
     {
+        var av1 = _av1Trial.ReadStatus();
+        if (av1.Live || av1.Orphaned || av1.Stale) { RefreshAv1Menu(); return; }
         try { await _controller.StartAsync(); }
         catch (Exception error) { Balloon("SteamFrame Codec Swapper", error.Message, ToolTipIcon.Error); }
         if (!autostart && !_setup.IsConfigured()) ShowSetup();
@@ -118,6 +125,10 @@ public sealed partial class TrayApp : ApplicationContext
         BuildRateMenu();
         _useH264.Click += async (_, _) => await RunAsync(() => _controller.Current.IsArmed ? Task.CompletedTask : ArmAsync());
         _useDefault.Click += async (_, _) => await RunAsync(() => _controller.Current.IsArmed ? DisarmAsync() : Task.CompletedTask);
+        _startAv1Trial.Click += async (_, _) => await RunAsync(StartAv1TrialAsync);
+        _stopAv1Trial.Click += async (_, _) => await RunAsync(EndAv1TrialAsync);
+        _av1TrialMenu.DropDownOpening += (_, _) => RefreshAv1Menu();
+        _av1TrialMenu.DropDownItems.AddRange([_av1Status, new ToolStripSeparator(), _startAv1Trial, _stopAv1Trial]);
         _statsItem.Click += (_, _) => ToggleStats();
         _benchmarkItem.Click += (_, _) => ShowBenchmark();
         _record.Click += (_, _) => ToggleRecording();
@@ -145,7 +156,7 @@ public sealed partial class TrayApp : ApplicationContext
         folder.Click += (_, _) => { try { Directory.CreateDirectory(_codec.SessionDirectory); Process.Start(new ProcessStartInfo(_codec.SessionDirectory) { UseShellExecute = true }); } catch (Exception) { } };
         var exit = new ToolStripMenuItem("Exit");
         exit.Click += async (_, _) => await ExitAsync();
-        menu.Items.AddRange([_status, new ToolStripSeparator(), _useH264, _useDefault, _bitrateLabel, _menuSlider, _widthLabel, _widthSlider, _rateMenu, new ToolStripSeparator(), _statsItem, _benchmarkItem, _record, _resetCounters, hudMenu, openLogs,
+        menu.Items.AddRange([_status, new ToolStripSeparator(), _useH264, _useDefault, _av1TrialMenu, _bitrateLabel, _menuSlider, _widthLabel, _widthSlider, _rateMenu, new ToolStripSeparator(), _statsItem, _benchmarkItem, _record, _resetCounters, hudMenu, openLogs,
             new ToolStripSeparator(), _startup, setup, _password, _patchMenu, _driverMenu, folder, new ToolStripSeparator(), exit]);
         menu.Opening += (_, _) =>
         {
@@ -155,6 +166,7 @@ public sealed partial class TrayApp : ApplicationContext
             _admin.Visible = !Elevation.IsElevated;
             _forgetPassword.Enabled = _controller.HasPassword;
             _ = ShowCurrentWidthAsync();
+            RefreshAv1Menu();
         };
         _icon.ContextMenuStrip = menu;
     }
@@ -222,18 +234,21 @@ public sealed partial class TrayApp : ApplicationContext
 
     private void OnSessionEnding(object? sender, SessionEndingEventArgs e)
     {
-        // Windows is signing out or shutting down: ask the supervisor to restore now (it also notices the tray vanish).
+        // Windows is signing out or shutting down: ask both isolated supervisors to restore without blocking shutdown.
         try { _controller.RequestCloseNoWait(); } catch (Exception) { }
+        _av1Trial.RequestCloseNoWait();
     }
 
     private async Task ChangeTargetAsync(int mbps)
     {
+        EnsureNoAv1Trial();
         await _controller.ChangeTargetAsync(mbps, AskPassword, ConfirmPatch);
         await WarnAboveStockCeilingAsync(mbps);
     }
 
     private async Task ChangeWidthAsync(int width)
     {
+        EnsureNoAv1Trial();
         try
         {
             // A resize makes the Frame's decoder resize in place, and while another program encodes on the Frame (a screen recorder) its recovery from a
@@ -277,6 +292,78 @@ public sealed partial class TrayApp : ApplicationContext
         return true;
     }
 
+
+    private void EnsureNoAv1Trial()
+    {
+        var status = _av1Trial.ReadStatus();
+        if (status.Live || status.Orphaned || status.Stale)
+            throw new InvalidOperationException("H.264 controls are unavailable during an AV1 trial. Restore HEVC from Experimental AV1 (8-bit) first. " + status.Message);
+    }
+
+    private void RefreshAv1Menu()
+    {
+        var status = _av1Trial.ReadStatus();
+        var packaged = _av1Trial.IsPackaged(out var reason);
+        _av1Status.Text = packaged
+            ? status.Live ? status.State + ": " + status.Message
+                : status.Orphaned || status.Stale ? "Needs inspection: " + status.Message
+                : status.State == "closed" ? "Closed: stock HEVC restored."
+                : "Ready: exact-build 8-bit AV1 trial is packaged."
+            : "Unavailable: " + reason;
+        var conflict = _controller.Current.IsArmed || _preferences.KeepH264;
+        _startAv1Trial.Enabled = packaged && !status.Live && !status.Orphaned && !status.Stale && !conflict && !_busy;
+        _stopAv1Trial.Enabled = status.Live && !status.Busy;
+        _av1TrialMenu.ToolTipText = "Temporary 8-bit AV1 trial; closes/restarts SteamVR and requires the exact tested Frame kernel/client.";
+    }
+
+    private async Task StartAv1TrialAsync()
+    {
+        if (!_setup.IsConfigured())
+        {
+            ShowSetup();
+            throw new InvalidOperationException("Complete the trusted Frame connection setup before starting the AV1 trial.");
+        }
+        if (!_av1Trial.IsPackaged(out var packageError)) throw new InvalidOperationException(packageError);
+        if (_preferences.SshHost != "10.35.78.1")
+            throw new InvalidOperationException("This AV1 trial currently uses the dedicated dongle at 10.35.78.1, not the 6 GHz router connection.");
+        if (_controller.Current.IsArmed || _preferences.KeepH264)
+            throw new InvalidOperationException("Disarm H.264 before starting the separate AV1 trial.");
+        var legacy = await _codec.ReadStatusAsync();
+        if (legacy.Live) throw new InvalidOperationException("The existing H.264/HEVC service is still running. Restore Default (HEVC) and try again.");
+
+        var answer = MessageBox.Show(
+            "This is a temporary 8-bit AV1 research trial at 100 Mbps / 120 Hz. It will stop and restart SteamVR, temporarily load an exact-build AV1 decoder module in Frame RAM, and temporarily bind-mount a verified copy of the Frame VRLink client. It uses the dedicated dongle, not the 6 GHz router path. The helper restores the stock decoder, client and stream settings on exit; it does not install the module or change boot files.\n\nMain10 and 1 Gbps are NOT enabled. Continue?",
+            "Experimental AV1 trial", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2, 0);
+        if (answer != DialogResult.Yes) return;
+
+        var password = PromptDialog.Ask("Frame administrator password",
+            "Enter the Frame administrator/sudo password for this temporary AV1 trial. It is sent through the trusted SSH input pipe and is not saved.", true);
+        if (string.IsNullOrEmpty(password)) return;
+        try
+        {
+            var probe = await _probe.GetSnapshotAsync();
+            if (probe.Installed && !probe.PairedCodecTrialPresent) await _probe.StopAsync();
+            var result = await _av1Trial.StartAsync(_preferences, _paths, password);
+            Balloon("AV1 trial connected", "AV1 Main 8-bit is active at the trial's 100 Mbps budget / 120 Hz. Use Experimental AV1 > Restore HEVC now to end it.", ToolTipIcon.Info);
+            TrayLog("AV1 trial ready: " + result.Message);
+        }
+        finally { password = ""; RefreshAv1Menu(); }
+    }
+
+    private async Task EndAv1TrialAsync()
+    {
+        var status = _av1Trial.ReadStatus();
+        if (!status.Live)
+        {
+            if (status.Orphaned || status.Stale) throw new InvalidOperationException(status.Message);
+            return;
+        }
+        var closed = await _av1Trial.CloseAsync();
+        Balloon("AV1 trial ended", "Stock HEVC decoder, Frame client and the saved stream settings have been restored.", ToolTipIcon.Info);
+        TrayLog("AV1 trial closed: " + closed.Message);
+        RefreshAv1Menu();
+    }
+
     private static Task<string?> AskPassword() =>
         Task.FromResult(PromptDialog.Ask("Frame password", "Enter the Frame user password. It is kept in Windows Credential Manager (encrypted for this Windows account) so H.264 can come back after SteamVR or the PC restarts, and is stored only once the Frame accepts it.", true));
 
@@ -289,6 +376,7 @@ public sealed partial class TrayApp : ApplicationContext
 
     private async Task ArmAsync()
     {
+        EnsureNoAv1Trial();
         TrayLog("Arm requested");
         if (!_setup.IsConfigured()) { ShowSetup(); Balloon("Setup needed", "Finish the connection check, then choose H.264.", ToolTipIcon.Warning); return; }
         if (!await EnsureDriverAsync()) return;
@@ -333,6 +421,7 @@ public sealed partial class TrayApp : ApplicationContext
 
     private async Task DisarmAsync()
     {
+        EnsureNoAv1Trial();
         TrayLog("Disarm requested");
         await _controller.DisarmAsync(
             () => Task.FromResult(PromptDialog.Ask("Frame password", "The Frame password is needed to restore SteamVR's stock settings.", true)));
@@ -514,6 +603,26 @@ public sealed partial class TrayApp : ApplicationContext
         _exiting = true;
         _benchmarkCancel?.Cancel();
         if (_benchmarkTask is { IsCompleted: false } running) await Task.WhenAny(running, Task.Delay(TimeSpan.FromSeconds(8)));   // the run puts the user's bitrate target back first
+        var av1Exit = _av1Trial.ReadStatus();
+        if (av1Exit.Live)
+        {
+            var restore = EndAv1TrialAsync();
+            try
+            {
+                if (await Task.WhenAny(restore, Task.Delay(ExitGrace)) != restore)
+                {
+                    TrayLog($"Exit: AV1-to-HEVC restoration did not finish in {ExitGrace.TotalSeconds:0} s; the supervised trial will continue its rollback path");
+                    _av1Trial.RequestCloseNoWait();
+                    _ = restore.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                }
+                else await restore;
+            }
+            catch (Exception error) { Balloon("AV1 trial", "The supervised restore is still responsible for returning the Frame to HEVC: " + error.Message, ToolTipIcon.Warning); _av1Trial.RequestCloseNoWait(); }
+        }
+        else if (av1Exit.Orphaned || av1Exit.Stale)
+        {
+            Balloon("AV1 trial needs inspection", av1Exit.Message, ToolTipIcon.Warning);
+        }
         if (_controller.Current.IsArmed)
         {
             // H.264 is kept only while the tray is running and armed. If the Frame cannot be reached (or the switch hangs) the tray closes after a short
@@ -560,7 +669,10 @@ public sealed partial class TrayApp : ApplicationContext
         _status.ToolTipText = snapshot.Message;
         _useH264.Checked = snapshot.IsArmed;
         _useDefault.Checked = !snapshot.IsArmed;
-        _useH264.Enabled = _useDefault.Enabled = snapshot.State is not (TrayState.Arming or TrayState.Disarming);
+        var av1 = _av1Trial.ReadStatus();
+        var av1Conflict = av1.Live || av1.Orphaned || av1.Stale;
+        _useH264.Enabled = _useDefault.Enabled = snapshot.State is not (TrayState.Arming or TrayState.Disarming) && !av1Conflict;
+        _rateMenu.Enabled = _bitrateLabel.Enabled = _widthLabel.Enabled = !av1Conflict;
         _menuSlider.SetValue(snapshot.TargetMbps);
     }
 

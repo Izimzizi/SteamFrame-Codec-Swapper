@@ -27,6 +27,9 @@ jobs:
       - name: Frame supervisor tests
         working-directory: Frame/Codec
         run: python -m unittest
+      - name: Experimental Frame AV1 supervisor tests
+        working-directory: Frame/AV1
+        run: python -m unittest
       - name: Compositor timing check
         run: dotnet run --project Tests/CompositorTimingTests
       - name: Native hook build and tests that need no GPU

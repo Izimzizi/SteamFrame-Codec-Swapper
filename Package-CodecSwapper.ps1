@@ -6,6 +6,8 @@ param(
     [string]$OutputDirectory = '',
     # Rebuild the PC hook binaries from Native\H264Hook instead of taking them from CodecLabSource.
     [switch]$BuildBackend,
+    # Include the separately gated, exact-build 8-bit AV1 paired trial (requires a validated Frame module/source archive).
+    [switch]$IncludeExperimentalAV1,
     # Bundle the .NET runtime so users need nothing installed (larger download). Pass -SelfContained:$false for a small build.
     [bool]$SelfContained = $true,
     # Also write CodecSwapper.zip next to the output folder.
@@ -73,6 +75,40 @@ try {
             Copy-Item -LiteralPath $path -Destination (Join-Path $lab 'Backend')
         }
     }
+
+    if ($IncludeExperimentalAV1) {
+        $av1Assets = Join-Path $PSScriptRoot 'artifacts\AV1Lab\Frame'
+        $av1Module = Join-Path $av1Assets 'steam-frame-av1-lab.ko'
+        $av1Source = Join-Path $av1Assets 'decoder-source.zip'
+        if (-not (Test-Path -LiteralPath $av1Module) -or -not (Test-Path -LiteralPath $av1Source)) {
+            throw 'Experimental AV1 needs artifacts\AV1Lab\Frame\steam-frame-av1-lab.ko and decoder-source.zip. Build and fingerprint the exact Frame candidate first; see Frame\AV1\README.md.'
+        }
+        $moduleHash = (Get-FileHash -LiteralPath $av1Module -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($moduleHash -ne 'c83ea764512488af7e9c3a357d78c21a4f32d4d193c39de01bb075226d440339') {
+            throw "Frame AV1 module fingerprint is not the independently validated reference ($moduleHash). No AV1 package was created."
+        }
+        $av1BackendBuild = Join-Path ([IO.Path]::GetTempPath()) ('av1lab-' + [guid]::NewGuid().ToString('N'))
+        $av1 = Join-Path $lab 'AV1'
+        $av1Backend = Join-Path $av1 'Backend'
+        $av1PackageAssets = Join-Path $av1 'Assets'
+        New-Item -ItemType Directory -Path $av1Backend, $av1PackageAssets -Force | Out-Null
+        try {
+            & (Join-Path $PSScriptRoot 'Native\AV1Lab\build.ps1') -OutputDirectory $av1BackendBuild
+            if ($LASTEXITCODE -ne 0) { throw 'The AV1 NVENC backend build failed.' }
+            foreach ($file in @('SteamFrameAV1Backend.dll', 'trial_control.exe')) {
+                $built = Join-Path $av1BackendBuild $file
+                if (-not (Test-Path -LiteralPath $built)) { throw "AV1 backend build did not produce $file." }
+                Copy-Item -LiteralPath $built -Destination $av1Backend
+            }
+        } finally {
+            if (Test-Path -LiteralPath $av1BackendBuild) { Remove-Item -LiteralPath $av1BackendBuild -Recurse -Force }
+        }
+        foreach ($file in @('codec_supervisor.py', 'root_session.py', 'frame_cef_stdio.py', 'frame_rate_remote.py', 'start_stream.js', 'stop_stream.js', 'README.md', 'decoder-build.md', 'GPL-2.0-only.txt')) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Frame\AV1\$file") -Destination $av1
+        }
+        Copy-Item -LiteralPath $av1Module -Destination $av1PackageAssets
+        Copy-Item -LiteralPath $av1Source -Destination $av1PackageAssets
+    }
     # The same hook DLL doubles as the optional SteamVR driver (the tray's "SteamVR driver" menu installs it).
     $driverPackage = Join-Path $lab 'Backend\Driver'
     New-Item -ItemType Directory -Path (Join-Path $driverPackage 'bin\win64') -Force | Out-Null
@@ -80,6 +116,13 @@ try {
     Set-Content -LiteralPath (Join-Path $driverPackage 'driver.vrdrivermanifest') -Encoding ASCII -Value '{"alwaysActivate": true, "name": "steamframe", "directory": "", "resourceOnly": false, "hmd_presence": []}'
     foreach ($file in @('CodecSwapper.exe', 'CodecLab\session_supervisor.py', 'CodecLab\runtime\python.exe', 'CodecLab\Backend\hook_control.exe', 'CodecLab\Backend\SteamFrameH264Hook.dll', 'Native\SteamFrameEncoderProbe.dll', 'Native\SteamFrameBenchmark.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $out $file))) { throw "Package is incomplete: $file is missing." }
+    }
+    if ($IncludeExperimentalAV1) {
+        foreach ($file in @('CodecLab\AV1\codec_supervisor.py', 'CodecLab\AV1\Backend\SteamFrameAV1Backend.dll',
+                            'CodecLab\AV1\Backend\trial_control.exe', 'CodecLab\AV1\Assets\steam-frame-av1-lab.ko',
+                            'CodecLab\AV1\Assets\decoder-source.zip')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $out $file))) { throw "AV1 package is incomplete: $file is missing." }
+        }
     }
     if ($Zip) {
         $archive = "$out.zip"
