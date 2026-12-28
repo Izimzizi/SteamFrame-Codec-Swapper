@@ -107,11 +107,13 @@ class HostSettingsTests(unittest.TestCase):
   self.assertEqual(service.codec_host_values('AV1',100,{})['streamFormatWidth'],1536)
  def test_interrupted_session_restores_the_originals_it_saved(self):
   self.instance.load_host_state()
-  with patch.object(self.instance,'server_pid',return_value=0):self.instance.save_host_settings('H.264',400,90)
-  # A new owner after a crash must not treat the leftover H.264 values as the user's settings.
+  with patch.object(self.instance,'server_pid',return_value=0):self.instance.save_host_settings('H.264',400,120)
+  # A new owner after a crash must not treat the leftover H.264 values or refresh rate as the user's settings.
   restarted=object.__new__(service.Supervisor);restarted.steam=self.instance.steam;restarted.directory=self.instance.directory
   restarted.host_path=self.instance.host_path;restarted.load_host_state()
   self.assertEqual(restarted.host_state['original'],service.host_values(self.user))
+  self.assertEqual(restarted.original_preferred_refresh,90)
+  self.assertTrue(restarted.original_preferred_refresh_present)
  def test_user_edits_after_an_interrupted_session_are_kept(self):
   self.instance.load_host_state()
   with patch.object(self.instance,'server_pid',return_value=0):self.instance.save_host_settings('H.264',400,90)

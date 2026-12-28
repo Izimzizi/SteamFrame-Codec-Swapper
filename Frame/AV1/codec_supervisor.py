@@ -195,6 +195,8 @@ class Supervisor:
    if not isinstance(previous,(int,float)) or min(abs(previous-90),abs(previous-120))>.1:
     raise RuntimeError('Original Frame refresh rate could not be recorded safely.')
    self.original_frame_rate=int(round(previous))
+   self.host_state['original_frame_rate']=self.original_frame_rate
+   atomic_json(self.host_path,self.host_state)
   if value.get('error') or abs(value['display_hz']-fps)>.1:raise RuntimeError('Frame did not accept the requested display rate.')
  def read_settings(self):return json.loads((self.steam/'config/steamvr.vrsettings').read_text(encoding='utf-8-sig'))
  def load_host_state(self):
@@ -202,11 +204,20 @@ class Supervisor:
   try:saved=json.loads(self.host_path.read_text(encoding='utf-8'))
   except (OSError,ValueError):saved=None
   settings=self.read_settings();steamvr=settings.get('steamvr',{})
+  self.original_frame_rate=None
   self.original_preferred_refresh_present='preferredRefreshRate' in steamvr
   self.original_preferred_refresh=steamvr.get('preferredRefreshRate')
+  saved_refresh_active=isinstance(saved,dict) and saved.get('protocol_version')==1 and \
+   saved.get('applied_preferred_refresh') is not None and saved.get('applied_preferred_refresh')==steamvr.get('preferredRefreshRate')
+  if saved_refresh_active:
+   self.original_preferred_refresh_present=bool(saved.get('original_preferred_refresh_present'))
+   self.original_preferred_refresh=saved.get('original_preferred_refresh')
+   previous_rate=saved.get('original_frame_rate')
+   if previous_rate in (90,120):self.original_frame_rate=previous_rate
   self.host_state={'protocol_version':1,'original':host_original(host_values(settings.get('driver_vrlink',{})),saved),
    'original_preferred_refresh_present':self.original_preferred_refresh_present,
-   'original_preferred_refresh':self.original_preferred_refresh,'original_frame_rate':None,'applied':None}
+   'original_preferred_refresh':self.original_preferred_refresh,'original_frame_rate':self.original_frame_rate,
+   'applied_preferred_refresh':None,'applied':None}
   atomic_json(self.host_path,self.host_state)
  def save_host_settings(self,codec,target,fps):
   if self.server_pid():raise RuntimeError('Stop SteamVR before writing codec settings.')
@@ -223,12 +234,12 @@ class Supervisor:
    else:
     steamvr.pop('preferredRefreshRate',None)
    atomic_json(path,data)
-   self.host_state['applied']=None;atomic_json(self.host_path,self.host_state)
+   self.host_state['applied']=None;self.host_state['applied_preferred_refresh']=None;atomic_json(self.host_path,self.host_state)
   else:
    steamvr['preferredRefreshRate']=fps
    applied=codec_host_values(codec,target,original)
    # Record the session's values first so an interrupted session can still be restored.
-   self.host_state['applied']=applied;atomic_json(self.host_path,self.host_state)
+   self.host_state['applied']=applied;self.host_state['applied_preferred_refresh']=fps;atomic_json(self.host_path,self.host_state)
    driver.update(applied);atomic_json(path,data)
  def start_server(self,codec,target,fps):
   subprocess.Popen([str(self.steam/'steam.exe'),'-applaunch','250820'],creationflags=subprocess.CREATE_NO_WINDOW)
