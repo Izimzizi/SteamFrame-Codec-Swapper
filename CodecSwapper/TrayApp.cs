@@ -310,9 +310,15 @@ public sealed partial class TrayApp : ApplicationContext
                 : status.State == "closed" ? "Closed: stock HEVC restored."
                 : "Ready: exact-build 8-bit AV1 trial is packaged."
             : "Unavailable: " + reason;
+        var av1Conflict = status.Live || status.Orphaned || status.Stale;
         var conflict = _controller.Current.IsArmed || _preferences.KeepH264;
-        _startAv1Trial.Enabled = packaged && !status.Live && !status.Orphaned && !status.Stale && !conflict && !_busy;
+        _startAv1Trial.Enabled = packaged && !av1Conflict && !conflict && !_busy;
         _stopAv1Trial.Enabled = status.Live && !status.Busy;
+        var legacyReady = _controller.Current.State is not (TrayState.Arming or TrayState.Disarming);
+        _useH264.Enabled = _useDefault.Enabled = legacyReady && !av1Conflict;
+        _rateMenu.Enabled = _bitrateLabel.Enabled = _widthLabel.Enabled = !av1Conflict;
+        _menuSlider.Enabled = _widthSlider.Enabled = !av1Conflict;
+        _patchMenu.Enabled = _driverMenu.Enabled = _benchmarkItem.Enabled = !av1Conflict;
         _av1TrialMenu.ToolTipText = "Temporary 8-bit AV1 trial; closes/restarts SteamVR and requires the exact tested Frame kernel/client.";
     }
 
