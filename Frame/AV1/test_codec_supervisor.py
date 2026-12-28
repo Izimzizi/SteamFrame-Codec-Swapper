@@ -99,6 +99,8 @@ class HostSettingsTests(unittest.TestCase):
    self.instance.save_host_settings('HEVC',300,120)
   # Keys absent before the session are removed again; unrelated keys are untouched.
   self.assertEqual(self.driver(),self.user)
+  restored=json.loads(self.settings.read_text(encoding='utf-8'))['steamvr']
+  self.assertEqual(restored['preferredRefreshRate'],90)
  def test_av1_keeps_the_users_width_within_its_packed_bound(self):
   self.assertEqual(service.codec_host_values('AV1',100,{'streamFormatWidth':1280})['streamFormatWidth'],1280)
   self.assertEqual(service.codec_host_values('AV1',100,{'streamFormatWidth':2048})['streamFormatWidth'],1536)

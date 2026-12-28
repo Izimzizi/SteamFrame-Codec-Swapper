@@ -120,6 +120,9 @@ class Supervisor:
    'last_result':None,'target_mbps':config['target_mbps'],'fps':config['fps'],'stream_pid':0,'maximum_h264_mbps':500}
   self.host_path=self.directory/'host-original.json';self.host_state=None
   self.phase='initialization'
+  self.original_frame_rate=None
+  self.original_preferred_refresh_present=False
+  self.original_preferred_refresh=None
   self.stop_heartbeat=threading.Event()
  def update(self,**values):
   with self.mutex:
@@ -187,27 +190,42 @@ class Supervisor:
  def frame_rate(self,fps):
   script=(self.package/'frame_rate_remote.py').read_text().replace('__FPS__',str(fps))
   value=json.loads(self.frame(script))
+  if self.original_frame_rate is None:
+   previous=value.get('previous_display_hz')
+   if not isinstance(previous,(int,float)) or min(abs(previous-90),abs(previous-120))>.1:
+    raise RuntimeError('Original Frame refresh rate could not be recorded safely.')
+   self.original_frame_rate=int(round(previous))
   if value.get('error') or abs(value['display_hz']-fps)>.1:raise RuntimeError('Frame did not accept the requested display rate.')
  def read_settings(self):return json.loads((self.steam/'config/steamvr.vrsettings').read_text(encoding='utf-8-sig'))
  def load_host_state(self):
   # Called while this process holds the owner lock, before any setting changes.
   try:saved=json.loads(self.host_path.read_text(encoding='utf-8'))
   except (OSError,ValueError):saved=None
-  self.host_state={'protocol_version':1,'original':host_original(host_values(self.read_settings().get('driver_vrlink',{})),saved),'applied':None}
+  settings=self.read_settings();steamvr=settings.get('steamvr',{})
+  self.original_preferred_refresh_present='preferredRefreshRate' in steamvr
+  self.original_preferred_refresh=steamvr.get('preferredRefreshRate')
+  self.host_state={'protocol_version':1,'original':host_original(host_values(settings.get('driver_vrlink',{})),saved),
+   'original_preferred_refresh_present':self.original_preferred_refresh_present,
+   'original_preferred_refresh':self.original_preferred_refresh,'original_frame_rate':None,'applied':None}
   atomic_json(self.host_path,self.host_state)
  def save_host_settings(self,codec,target,fps):
   if self.server_pid():raise RuntimeError('Stop SteamVR before writing codec settings.')
   path=self.steam/'config/steamvr.vrsettings';data=self.read_settings();driver=data.setdefault('driver_vrlink',{})
   original=self.host_state['original']
-  data.setdefault('steamvr',{})['preferredRefreshRate']=fps
+  steamvr=data.setdefault('steamvr',{})
   if codec=='HEVC':
-   # Return the user's own stream settings, not the experimental session's.
+   # Restore both the user's driver-link values and the prior SteamVR refresh preference.
    for key in HOST_KEYS:
     if key in original:driver[key]=original[key]
     else:driver.pop(key,None)
+   if self.host_state.get('original_preferred_refresh_present'):
+    steamvr['preferredRefreshRate']=self.host_state.get('original_preferred_refresh')
+   else:
+    steamvr.pop('preferredRefreshRate',None)
    atomic_json(path,data)
    self.host_state['applied']=None;atomic_json(self.host_path,self.host_state)
   else:
+   steamvr['preferredRefreshRate']=fps
    applied=codec_host_values(codec,target,original)
    # Record the session's values first so an interrupted session can still be restored.
    self.host_state['applied']=applied;atomic_json(self.host_path,self.host_state)
@@ -291,6 +309,7 @@ class Supervisor:
   restored=self.action('rollback')['inventory']
   if restored['current_driver']!='qcom-iris' or restored['client_trial_active']:raise RuntimeError('Stock codec restoration could not be confirmed.')
   if self.experimental:
+   if self.original_frame_rate in (90,120):self.frame_rate(self.original_frame_rate)
    self.save_host_settings('HEVC',self.status['target_mbps'],self.status['fps'])
    if restart:self.start_server('HEVC',self.status['target_mbps'],self.status['fps']);self.cef('start')
   self.experimental=False
